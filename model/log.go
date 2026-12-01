@@ -62,6 +62,7 @@ type Log struct {
 	Type              int    `json:"type" gorm:"index:idx_created_at_type"`
 	Content           string `json:"content"`
 	Username          string `json:"username" gorm:"index;index:index_username_model_name,priority:2;default:''"`
+	AvatarVersion     string `json:"avatar_version,omitempty" gorm:"-"`
 	TokenName         string `json:"token_name" gorm:"index;default:''"`
 	ModelName         string `json:"model_name" gorm:"index;index:index_username_model_name,priority:1;default:''"`
 	Quota             int    `json:"quota" gorm:"default:0"`
@@ -120,12 +121,34 @@ func formatUserLogs(logs []*Log, startIdx int) {
 	assignDisplayLogIds(logs, startIdx)
 }
 
+// attachLogAvatars fills the avatar version for the listed users in one query,
+// so the log table can render uploaded avatars instead of initials. Versions
+// are public opaque nonces; the image itself stays behind the avatar endpoint.
+func attachLogAvatars(logs []*Log) {
+	ids := make([]int, 0, len(logs))
+	seen := make(map[int]bool, len(logs))
+	for _, l := range logs {
+		if l.UserId > 0 && !seen[l.UserId] {
+			seen[l.UserId] = true
+			ids = append(ids, l.UserId)
+		}
+	}
+	versions, err := GetUserAvatarVersions(ids)
+	if err != nil {
+		return
+	}
+	for _, l := range logs {
+		l.AvatarVersion = versions[l.UserId]
+	}
+}
+
 // FormatAdminLogs removes root-only diagnostics while retaining operational
 // admin_info. Root callers must not pass their results through this formatter.
 func FormatAdminLogs(logs []*Log) {
 	for i := range logs {
 		logs[i].Other = formatLogOtherJSON(logs[i].Other, logOtherVisibilityAdmin)
 	}
+	attachLogAvatars(logs)
 }
 
 // FormatRootLogs normalizes legacy metadata into the current scoped shape
@@ -134,6 +157,7 @@ func FormatRootLogs(logs []*Log) {
 	for i := range logs {
 		logs[i].Other = formatLogOtherJSON(logs[i].Other, logOtherVisibilityRoot)
 	}
+	attachLogAvatars(logs)
 }
 
 func GetLogByTokenId(tokenId int) (logs []*Log, err error) {

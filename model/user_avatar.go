@@ -1,6 +1,8 @@
 package model
 
 import (
+	"strings"
+
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"gorm.io/gorm/schema"
@@ -38,4 +40,39 @@ func GetUserAvatar(id int, version string) (string, error) {
 	var result struct{ Avatar string }
 	err := DB.Model(&User{}).Select("avatar").Where("id = ? AND SUBSTR(avatar, 1, 64) LIKE ?", id, "%;v="+version+";base64,%").Take(&result).Error
 	return result.Avatar, err
+}
+
+// AvatarVersionFromHeader extracts the version nonce from the stored data URL header.
+func AvatarVersionFromHeader(header string) string {
+	if _, suffix, ok := strings.Cut(header, ";v="); ok {
+		version, _, _ := strings.Cut(suffix, ";")
+		return version
+	}
+	return ""
+}
+
+// GetUserAvatarVersions maps user ids to their avatar version without reading
+// the image payloads; only the data URL header is selected.
+func GetUserAvatarVersions(ids []int) (map[int]string, error) {
+	versions := make(map[int]string, len(ids))
+	if len(ids) == 0 {
+		return versions, nil
+	}
+	var rows []struct {
+		Id           int
+		AvatarHeader string `gorm:"column:avatar_header"`
+	}
+	err := DB.Model(&User{}).
+		Select("id", "SUBSTR(avatar, 1, 64) AS avatar_header").
+		Where("id IN ? AND avatar <> ''", ids).
+		Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if v := AvatarVersionFromHeader(row.AvatarHeader); v != "" {
+			versions[row.Id] = v
+		}
+	}
+	return versions, nil
 }
